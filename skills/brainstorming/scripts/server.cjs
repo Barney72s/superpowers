@@ -688,6 +688,13 @@ function startServer() {
     fs.writeFileSync(path.join(STATE_DIR, 'server-info'), info + '\n', { mode: 0o600 });
   }
 
+  // Registered once, up front, rather than passed as each listen() call's
+  // callback: listen()'s callback shorthand is sugar for once('listening', cb),
+  // and a failed first attempt leaves that once-listener attached (it only
+  // fires on 'listening', not 'error'), so retrying with the same shorthand
+  // on the fallback listen() stacks a second listener — both then fire off
+  // the single 'listening' event the fallback bind produces.
+  server.once('listening', onListen);
   server.on('error', (err) => {
     if (err.code === 'EADDRINUSE' && !triedFallback) {
       if (tokenSource === 'env') {
@@ -700,13 +707,13 @@ function startServer() {
         TOKEN = generateToken();
         tokenSource = 'generated-fallback';
       }
-      server.listen(PORT, HOST, onListen);
+      server.listen(PORT, HOST);
     } else {
       console.error('Server failed to bind:', err.message);
       process.exit(1);
     }
   });
-  server.listen(PORT, HOST, onListen);
+  server.listen(PORT, HOST);
 }
 
 if (require.main === module) {

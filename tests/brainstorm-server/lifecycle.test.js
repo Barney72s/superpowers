@@ -346,6 +346,43 @@ async function runTests() {
     assert.strictEqual(persisted, '3415', 'fallback must not overwrite .last-port');
   });
 
+  await test('EADDRINUSE fallback prints server-started exactly once', async () => {
+    // Regression test: the fallback listen() used to be registered with the
+    // same onListen callback as the initial listen() (both via listen()'s
+    // callback-as-once('listening', cb) shorthand). A failed first attempt
+    // never fires 'listening', so its once-listener stayed attached; the
+    // fallback's retry stacked a second one, and the single successful
+    // 'listening' event then fired onListen() twice — printing "server-started"
+    // (and writing state/server-info) twice for one boot.
+    const dir = fs.mkdtempSync('/tmp/bs-port-');
+    let a = null, b = null;
+
+    try {
+      a = spawn('node', [SERVER], {
+        env: { ...process.env, BRAINSTORM_DIR: path.join(dir, 'a'), BRAINSTORM_PORT: 3431, BRAINSTORM_LIFECYCLE_CHECK_MS: 100000 }
+      });
+      let outA = ''; a.stdout.on('data', d => outA += d.toString());
+      for (let i = 0; i < 60 && !outA.includes('server-started'); i++) await sleep(50);
+      assert(outA.includes('server-started'), 'preferred-port server should start');
+
+      b = spawn('node', [SERVER], {
+        env: { ...process.env, BRAINSTORM_DIR: path.join(dir, 'b'), BRAINSTORM_PORT: 3431, BRAINSTORM_LIFECYCLE_CHECK_MS: 100000 }
+      });
+      let outB = ''; b.stdout.on('data', d => outB += d.toString());
+      for (let i = 0; i < 60 && !outB.includes('server-started'); i++) await sleep(50);
+      assert(outB.includes('server-started'), 'fallback server should start');
+      // Give a stray second 'listening' fire time to show up before counting.
+      await sleep(500);
+
+      const count = (outB.match(/"type":"server-started"/g) || []).length;
+      assert.strictEqual(count, 1, `expected exactly one server-started, got ${count}`);
+    } finally {
+      await killAndWait(a);
+      await killAndWait(b);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   await test('fallback with persisted token generates a fresh unpersisted key', async () => {
     const dir = fs.mkdtempSync('/tmp/bs-port-');
     const portFile = path.join(dir, '.last-port');
