@@ -525,7 +525,9 @@ function broadcast(msg) {
 
 // Best-effort: open the user's browser the first time a screen is actually ready
 // to show. Skips when disabled, on a non-loopback (remote) bind, or when a
-// browser is already connected. Override the launcher with BRAINSTORM_OPEN_CMD.
+// browser is already connected. Override the launcher with BRAINSTORM_OPEN_BIN
+// (+ optional BRAINSTORM_OPEN_ARGS, a JSON array of strings). The legacy
+// BRAINSTORM_OPEN_CMD is no longer executed — see the deprecation branch below.
 let browserOpened = false;
 function maybeOpenBrowser() {
   if (browserOpened) return;
@@ -535,10 +537,46 @@ function maybeOpenBrowser() {
   if (clients.size > 0) return; // the user already opened it
   const url = companionUrl(); // must carry the key or the gate 403s it
   const cp = require('child_process');
-  // Operator-provided launcher: run as given (this env var is trusted operator input).
-  if (process.env.BRAINSTORM_OPEN_CMD) {
-    try { cp.exec(process.env.BRAINSTORM_OPEN_CMD + ' ' + JSON.stringify(url), () => {}); } catch (e) { /* best effort */ }
+  // Operator-provided launcher: BRAINSTORM_OPEN_BIN names/paths a binary and
+  // BRAINSTORM_OPEN_ARGS (optional) is a JSON array of argv strings passed
+  // ahead of the URL. Both are handed to execFile as discrete argv elements
+  // (no shell) — nothing here is ever parsed or interpreted as a command
+  // line. The prior defect was building a shell command string and using
+  // JSON.stringify(url) as pseudo-shell-quoting before handing it to
+  // cp.exec(); JSON-quoting a string does not neutralize shell
+  // metacharacters, so a crafted host/URL could inject a command. Fail
+  // closed on any malformed BRAINSTORM_OPEN_ARGS: no shell fallback, no
+  // partial execution.
+  if (process.env.BRAINSTORM_OPEN_BIN) {
+    let args = [];
+    if (process.env.BRAINSTORM_OPEN_ARGS) {
+      try {
+        args = JSON.parse(process.env.BRAINSTORM_OPEN_ARGS);
+      } catch (e) {
+        console.error('BRAINSTORM_OPEN_ARGS is not valid JSON; not launching a browser:', e.message);
+        return;
+      }
+      if (!Array.isArray(args) || !args.every((a) => typeof a === 'string')) {
+        console.error('BRAINSTORM_OPEN_ARGS must be a JSON array of strings; not launching a browser.');
+        return;
+      }
+    }
+    // Note: .bat/.cmd binaries are not supported here. execFile runs the
+    // binary directly with no shell, so a Windows batch file (which needs
+    // cmd.exe to interpret it) will simply fail to launch. That is an
+    // accepted, documented limitation — not something to work around by
+    // reintroducing a shell.
+    try { cp.execFile(process.env.BRAINSTORM_OPEN_BIN, [...args, url], () => {}); } catch (e) { /* best effort */ }
     return;
+  }
+  if (process.env.BRAINSTORM_OPEN_CMD) {
+    // Deprecated and intentionally never executed, parsed, or heuristically
+    // converted to argv: this used to be concatenated into a shell command
+    // string for cp.exec(), which was a command-injection vector. Use
+    // BRAINSTORM_OPEN_BIN (+ optional BRAINSTORM_OPEN_ARGS) instead. Falls
+    // through to the default platform launcher below, exactly as if no
+    // override were set.
+    console.error('BRAINSTORM_OPEN_CMD is deprecated and is no longer executed (command-injection risk). Use BRAINSTORM_OPEN_BIN (+ optional BRAINSTORM_OPEN_ARGS, a JSON array of strings) instead.');
   }
   // Platform launchers: pass the URL as an argv element via execFile (no shell),
   // so a url-host containing shell metacharacters can't inject a command.
@@ -725,6 +763,7 @@ module.exports = {
   encodeFrame,
   decodeFrame,
   browserLauncherForPlatform,
+  maybeOpenBrowser,
   OPCODES,
   MAX_FRAME_PAYLOAD_BYTES
 };

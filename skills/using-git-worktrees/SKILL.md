@@ -101,22 +101,50 @@ cd "$path"
 
 ## Step 2: Project Setup
 
-Auto-detect and run appropriate setup:
+**Detect, propose, and wait for authorization. Never run a package-manager install automatically.**
+
+Auto-detect which manifest(s) are present, using the same file checks as before:
 
 ```bash
-# Node.js
-if [ -f package.json ]; then npm install; fi
+# Node.js ecosystem
+if [ -f package.json ]; then : ; fi   # ecosystem: npm (also covers pnpm/yarn/bun projects — see note below)
 
 # Rust
-if [ -f Cargo.toml ]; then cargo build; fi
+if [ -f Cargo.toml ]; then : ; fi     # ecosystem: cargo
 
 # Python
-if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-if [ -f pyproject.toml ]; then poetry install; fi
+if [ -f requirements.txt ]; then : ; fi   # ecosystem: pip
+if [ -f pyproject.toml ]; then : ; fi     # ecosystem: poetry
 
 # Go
-if [ -f go.mod ]; then go mod download; fi
+if [ -f go.mod ]; then : ; fi         # ecosystem: go
 ```
+
+A `package.json` identifies a Node.js-ecosystem project. If the project actually uses pnpm, yarn, or bun instead of npm (e.g. a `pnpm-lock.yaml`, `yarn.lock`, or `bun.lockb` is present), treat it the same way as the npm case below — same proposal-then-authorization flow, just with the matching command (`pnpm install`, `yarn install`, `bun install`).
+
+**Do not execute an install command.** For each manifest detected, emit a structured capability request instead of running anything:
+
+```
+REQUEST_CAPABILITY
+  type: package_install
+  ecosystem: <npm | cargo | pip | poetry | go>
+  command: "<the literal command, e.g. npm install>"   # display/audit-only — never executed via string interpolation, shell, or otherwise
+  working_directory: <absolute path to the workspace root>
+  reason: project_setup
+  detected_manifest: <e.g. package.json>
+```
+
+Then:
+
+- **Do not run the install command automatically**, no matter how confident the detection is.
+- Tell the user clearly what was detected (the manifest) and what command would be needed to set up the project.
+- **Ask for explicit authorization** before installing anything.
+- **Do not proceed until that authorization is given.** No default-yes, no "I'll go ahead since you didn't object."
+- **Do not treat generic continuation language** — "continue," "do it," "set it up," "keep going" — **as authorization for the install** unless the user's response is clearly and specifically about approving that install. When in doubt, ask again rather than assume.
+
+**`REQUEST_CAPABILITY` is a declarative, interceptable signal only — it is not technical enforcement.** Emitting it does not, by itself, stop anything from running. Real enforcement today depends on Claude Code's own permission/approval system or a direct human answer to the authorization question above; in the future it may also depend on a Laguna Security Authorization Layer, which does not exist yet. Treat the absence of a human "yes" as "do not install," never the absence of a technical block as "safe to install."
+
+**`npx` and similar remote-code-execution-shaped commands:** `npx` (and any other command that fetches and executes arbitrary remote code) is not one of the manifest-triggered cases above, but if you encounter a need for it during this skill's use, treat it with at least the same caution as a package install — propose it, explain it, and wait for explicit authorization before running it.
 
 ## Step 3: Verify Clean Baseline
 
